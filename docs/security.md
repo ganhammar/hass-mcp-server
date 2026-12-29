@@ -80,6 +80,10 @@ When you update, a connection made before keeps what it could do, which is Admin
 - **A system action, or one Home Assistant reserves for administrators,** without Diagnostics at Full comes back as a failed `call_service` with the same kind of message.
 - **A token that grants nothing here**, because every area was set to None or the connection predates the choice, is answered with `401` and `error="invalid_token"`. The application renews its token; a connection from before gets Administer that way, and one that still has nothing goes back to the consent screen. This does not count as a failed login for Home Assistant's IP ban.
 
+## Toggling covers, valves and locks
+
+`call_service` refuses `cover.toggle`, `cover.toggle_cover_tilt`, `valve.toggle` and `lock.toggle`, because which way they move depends on the current state, so a request to close a garage door could open it. It also refuses `homeassistant.toggle` unless every target is listed by entity ID and none of them is a cover, valve, lock or group. This holds for every caller. Actions that name the direction, such as `cover.open_cover` or `lock.unlock`, are not affected. The check looks only at the action being called, not at what a script, automation or button does.
+
 ## Events Home Assistant fires itself
 
 `fire_event` refuses the events Home Assistant fires for its own bookkeeping, because Home Assistant and its built-in integrations act on them as fact. A forged `user_removed` makes the Mobile App integration delete that user's phones and Person unlink them, a forged `entity_registry_updated` can take an entity out of Home Assistant or move its history to another entity, and a forged `homeassistant_stop` disconnects integrations while Home Assistant keeps running. The refused events are:

@@ -87,7 +87,10 @@ jobs:
       run: |
         python -m venv .venv
         .venv/bin/pip install "pytest-homeassistant-custom-component==0.13.357"
+        # home-assistant-bluetooth only sets a lower bound on habluetooth; this
+        # is the version HA 2026.8.3 pins.
         .venv/bin/pip install \
+          "habluetooth==6.26.5" \
           "xknx==3.19.0" \
           "xknxproject==3.10.0" \
           "knx-frontend==2026.8.2.133643" \
@@ -106,6 +109,9 @@ jobs:
           - python-version: "3.14"
             ha-version: "2026.10.4"
             ha-test-helper: "0.13.375"
+            # home-assistant-bluetooth only sets a lower bound on habluetooth;
+            # this is the version HA 2026.10.4 pins.
+            extra-deps: "habluetooth==7.1.2"
           - python-version: "3.14"
             ha-version: "2026.4.2"
             ha-test-helper: "0.13.323"

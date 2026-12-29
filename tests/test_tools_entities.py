@@ -1955,3 +1955,105 @@ class TestSearchEntitiesForgiving:
         result = await entities_mod.search_entities(hass, {"query": "office", "limit": None})
 
         assert len(_ids(result)) == 7
+
+
+class TestCallServiceToggles:
+    """Toggles that could open a cover, valve or lock are refused."""
+
+    @pytest.fixture
+    def hass(self):
+        hass = Mock()
+        hass.services.has_service = Mock(return_value=True)
+        hass.services.supports_response = Mock(return_value=SupportsResponse.NONE)
+        hass.services.async_call = AsyncMock()
+        return hass
+
+    @pytest.mark.parametrize(
+        ("domain", "service", "alternative"),
+        [
+            ("cover", "toggle", "cover.close_cover"),
+            ("cover", "toggle_cover_tilt", "cover.close_cover_tilt"),
+            ("valve", "toggle", "valve.close_valve"),
+            ("lock", "toggle", "lock.unlock"),
+            ("Cover", "TOGGLE", "cover.open_cover"),
+            ("VALVE", "Toggle", "valve.open_valve"),
+        ],
+    )
+    async def test_refuses_directional_toggle(self, hass, domain, service, alternative):
+        result = await entities_mod.call_service(
+            hass, {"domain": domain, "service": service, "entity_id": f"{domain.lower()}.x"}
+        )
+
+        assert result["isError"] is True
+        assert alternative in result["content"][0]["text"]
+        assert "current state" in result["content"][0]["text"]
+        hass.services.async_call.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"entity_id": "cover.garage"},
+            {"entity_id": "valve.water"},
+            {"entity_id": "lock.front"},
+            {"entity_id": "group.doors"},
+            {"entity_id": " Cover.Garage "},
+            {"entity_id": "light.x, lock.front"},
+            {"data": {"entity_id": "light.x,COVER.garage"}},
+            {"data": {"entity_id": ["light.x", "valve.water"]}},
+            {"entity_id": "cover.garage", "data": {"entity_id": "light.x"}},
+            {"data": {"area_id": "garage"}},
+            {"data": {"device_id": ["abc123"]}},
+            {"data": {"floor_id": "ground"}},
+            {"data": {"label_id": "doors"}},
+            {"entity_id": "light.x", "data": {"area_id": "garage"}},
+            {"entity_id": "all"},
+            {"entity_id": "light.x,"},
+            {"entity_id": "garage"},
+            {"data": {"entity_id": ["light.x", 5]}},
+            {"data": {"entity_id": {"cover.garage": 1}}},
+            {"data": {"entity_id": None}},
+        ],
+    )
+    async def test_refuses_homeassistant_toggle(self, hass, arguments):
+        result = await entities_mod.call_service(
+            hass, {"domain": "HomeAssistant", "service": "Toggle", **arguments}
+        )
+
+        assert result["isError"] is True
+        assert "names the direction" in result["content"][0]["text"]
+        hass.services.async_call.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("domain", "service", "arguments"),
+        [
+            ("homeassistant", "toggle", {"entity_id": "light.x"}),
+            ("homeassistant", "toggle", {"entity_id": " Light.X , switch.y"}),
+            ("homeassistant", "toggle", {"data": {"entity_id": ["light.x", "fan.y"]}}),
+            (
+                "homeassistant",
+                "toggle",
+                {"entity_id": "light.x", "data": {"entity_id": "cover.garage"}},
+            ),
+            ("homeassistant", "toggle", {}),
+            ("homeassistant", "turn_off", {"data": {"area_id": "garage"}}),
+            ("light", "toggle", {"data": {"area_id": "garage"}}),
+            ("cover", "open_cover", {"entity_id": "cover.garage"}),
+            ("cover", "close_cover", {"entity_id": "cover.garage"}),
+            ("valve", "open_valve", {"entity_id": "valve.water"}),
+            ("lock", "unlock", {"entity_id": "lock.front"}),
+            ("lock", "open", {"entity_id": "lock.front"}),
+        ],
+    )
+    async def test_allows_other_calls(self, hass, domain, service, arguments):
+        result = await entities_mod.call_service(
+            hass, {"domain": domain, "service": service, **arguments}
+        )
+
+        assert "isError" not in result
+        hass.services.async_call.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("domain", "service"), [(["cover"], "toggle"), ("cover", None), (5, {})]
+    )
+    def test_check_ignores_names_that_are_not_strings(self, domain, service):
+        assert entities_mod._toggle_refusal(domain, service, {}) is None

@@ -4,7 +4,7 @@ import logging
 import re
 from typing import Any
 
-from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.core import HomeAssistant, SupportsResponse, valid_entity_id
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -91,9 +91,68 @@ async def get_state(hass: HomeAssistant, arguments: dict[str, Any]) -> dict[str,
     return {"content": [{"type": "text", "text": dumps(result)}]}
 
 
+# Toggles whose direction depends on the current state, with the actions that name it.
+_DIRECTIONAL_ALTERNATIVES = {
+    ("cover", "toggle"): "cover.open_cover or cover.close_cover",
+    ("cover", "toggle_cover_tilt"): "cover.open_cover_tilt or cover.close_cover_tilt",
+    ("valve", "toggle"): "valve.open_valve or valve.close_valve",
+    ("lock", "toggle"): "lock.lock or lock.unlock",
+}
+# What homeassistant.toggle may not be given. A group stands for its members,
+# which can be any of the others.
+_NOT_GENERICALLY_TOGGLED = {"cover", "valve", "lock", "group"}
+# Targets that stand for entities the call does not name.
+_INDIRECT_TARGETS = ("area_id", "device_id", "floor_id", "label_id")
+
+
+def _toggle_refusal(domain: Any, service: Any, service_data: dict[str, Any]) -> str | None:
+    """Return why a toggle may not be called, or None when it may.
+
+    Toggling a cover, valve or lock can open what the caller meant to close.
+    homeassistant.toggle reaches them through its targets, so it may only name
+    entities that are none of those.
+    """
+    if not isinstance(domain, str) or not isinstance(service, str):
+        return None
+    domain, service = domain.lower(), service.lower()
+
+    if alternatives := _DIRECTIONAL_ALTERNATIVES.get((domain, service)):
+        return (
+            f"Refused {domain}.{service}: which way it moves depends on the current state, "
+            f"so it can open what was meant to be closed. Use {alternatives} instead."
+        )
+    if (domain, service) != ("homeassistant", "toggle"):
+        return None
+
+    entity_ids = service_data.get("entity_id", [])
+    if isinstance(entity_ids, str):
+        entity_ids = entity_ids.split(",")
+    if not any(key in service_data for key in _INDIRECT_TARGETS) and isinstance(entity_ids, list):
+        named = [e.strip().lower() if isinstance(e, str) else "" for e in entity_ids]
+        if all(
+            valid_entity_id(e) and e.partition(".")[0] not in _NOT_GENERICALLY_TOGGLED
+            for e in named
+        ):
+            return None
+
+    return (
+        "Refused homeassistant.toggle: it also toggles covers, valves and locks, where which "
+        "way they move depends on the current state, so it can open what was meant to be "
+        "closed. It is allowed only for entity IDs listed in entity_id, none of them a cover, "
+        "valve, lock or group, and without area_id, device_id, floor_id or label_id. List the "
+        "entities and use an action that names the direction, such as cover.open_cover or "
+        "cover.close_cover, cover.open_cover_tilt or cover.close_cover_tilt, "
+        "valve.open_valve or valve.close_valve, lock.lock or lock.unlock."
+    )
+
+
 @register_tool(
     name="call_service",
-    description="Call a Home Assistant service",
+    description=(
+        "Call a Home Assistant service. For covers, valves and locks, use an action that "
+        "names the direction, such as close_cover, open_valve or lock: toggling them is "
+        "refused, because which way they move depends on their current state"
+    ),
     input_schema={
         "type": "object",
         "properties": {
@@ -137,6 +196,9 @@ async def call_service(hass: HomeAssistant, arguments: dict[str, Any]) -> dict[s
     service_data = {**data}
     if entity_id:
         service_data["entity_id"] = entity_id
+
+    if refusal := _toggle_refusal(domain, service, service_data):
+        return error_result(refusal)
 
     try:
         # A service declared SupportsResponse.ONLY cannot be called at all

@@ -60,6 +60,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     MockModule,
+    async_mock_service,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -1188,3 +1189,22 @@ class TestAdminServiceContracts:
         async_register_admin_service(hass, "mcp_contract", "locked", AsyncMock())
 
         assert is_system_service(hass, "MCP_Contract", "LOCKED")
+
+
+@pytest.mark.parametrize(
+    ("domain", "services"),
+    [("cover", ["toggle", "toggle_cover_tilt"]), ("valve", ["toggle"])],
+)
+async def test_homeassistant_toggle_reaches_covers_and_valves(hass, domain, services):
+    """call_service refuses these toggles, homeassistant.toggle's route to them included."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, domain, {})
+    for service in services:
+        assert hass.services.has_service(domain, service)
+
+    calls = async_mock_service(hass, domain, "toggle")
+    await hass.services.async_call(
+        "homeassistant", "toggle", {"entity_id": f"{domain}.x"}, blocking=True
+    )
+
+    assert [call.data["entity_id"] for call in calls] == [[f"{domain}.x"]]
